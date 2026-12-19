@@ -21,9 +21,9 @@ from fusion import BaseFusion, ModelWeights, build_fusion, cluster_detections, r
 from metrics import evaluate_detections, prediction_table
 
 
-# =============================================================================
+ 
 # Общие вспомогательные функции
-# =============================================================================
+ 
 def _model_names(per_model: Sequence[Sequence[Detections]]) -> list[str]:
     names = [next((p.model_name for p in preds if p.model_name), "") for preds in per_model]
     if "" in names or len(set(names)) != len(names):
@@ -96,9 +96,9 @@ def _average_precision(y: np.ndarray, s: np.ndarray) -> float:
     return float(average_precision_score(y, s)) if 0 < y.sum() < len(y) else float("nan")
 
 
-# =============================================================================
+ 
 # Вариант 0: подбор гиперпараметров
-# =============================================================================
+ 
 IOU_GRID = [0.45, 0.5, 0.55, 0.6, 0.65, 0.7]
 DEFAULT_SEARCH_SPACES: dict[str, dict[str, list]] = {
     "weighted": {"iou_thr": IOU_GRID, "use_scores": [True, False], "penalize_missing": [True, False],
@@ -196,9 +196,9 @@ class TunedFusion(BaseFusion):
         return self._finalize(self._inner.fuse(detections))
 
 
-# =============================================================================
+ 
 # Вариант A: калибровка скоров
-# =============================================================================
+ 
 class _Const:
     def __init__(self, p: float):
         self.p = float(p)
@@ -365,9 +365,9 @@ def reliability_curves(predictions: Mapping[str, Sequence[Detections]], ground_t
     return curves, ece
 
 
-# =============================================================================
+ 
 # Вариант B: мета-модель над кластерами (стекинг)
-# =============================================================================
+ 
 FEATURE_GROUPS = ("scores", "agreement", "geometry", "class", "context")
 FEATURE_GROUP_NAMES = {
     "scores": "скоры моделей", "agreement": "согласие моделей", "geometry": "размер и форма",
@@ -430,7 +430,7 @@ class LearnedFusion(BaseFusion):
         self.model_params = dict(model_params or {})
         self._estimator = None
 
-    # --- признаки -------------------------------------------------------------
+    #   признаки                     -
     def _feature_names(self, names: Sequence[str]) -> list[tuple[str, str]]:
         spec = {
             "scores": [f"score_{m}" for m in names] + [f"present_{m}" for m in names] + ["base_score"],
@@ -500,7 +500,7 @@ class LearnedFusion(BaseFusion):
             np.zeros((0, len(self.feature_spec_)))
         return X, boxes, base, labels
 
-    # --- модель ---------------------------------------------------------------
+    #   модель                      
     def _new_estimator(self):
         if self.model == "logreg":
             from sklearn.linear_model import LogisticRegression
@@ -532,7 +532,7 @@ class LearnedFusion(BaseFusion):
             return est.predict_proba(X)[:, 1]
         return np.clip(est.predict(X), 0, 1)
 
-    # --- обучение ---------------------------------------------------------------
+    #   обучение                      
     def fit(self, per_model, ground_truth) -> "LearnedFusion":
         with _limit_threads(self.n_threads):
             return self._fit(per_model, ground_truth)

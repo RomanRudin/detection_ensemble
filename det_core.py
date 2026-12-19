@@ -18,9 +18,9 @@ from typing import Any, Callable, Hashable, Mapping, Optional, Sequence
 import numpy as np
 
 
-# =============================================================================
+ 
 # Detections
-# =============================================================================
+ 
 @dataclass
 class Detections:
     boxes: np.ndarray
@@ -71,9 +71,9 @@ def concat_detections(dets: Sequence[Detections]) -> tuple[Detections, np.ndarra
     return Detections(boxes, scores, labels, "concat", dets[0].image_id), model_idx
 
 
-# =============================================================================
+ 
 # Операции над боксами
-# =============================================================================
+ 
 def box_area(boxes: np.ndarray) -> np.ndarray:
     boxes = np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
     return np.clip(boxes[:, 2] - boxes[:, 0], 0, None) * np.clip(boxes[:, 3] - boxes[:, 1], 0, None)
@@ -118,9 +118,9 @@ def batched_nms(boxes: np.ndarray, scores: np.ndarray, labels: np.ndarray,
     return nms(boxes + offset[:, None], scores, iou_thr)
 
 
-# =============================================================================
+ 
 # Пространства классов: torchvision (COCO-91) -> ultralytics (COCO-80)
-# =============================================================================
+ 
 COCO91_IDS = np.array([
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21,
     22, 23, 24, 25, 27, 28, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
@@ -200,9 +200,9 @@ def make_label_map(id2name: Mapping[int, str]) -> tuple[Callable[[np.ndarray], n
     return mapper, unmapped
 
 
-# =============================================================================
+ 
 # Реестр
-# =============================================================================
+ 
 class Registry:
     def __init__(self, kind: str):
         self.kind = kind

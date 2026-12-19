@@ -19,9 +19,9 @@ import numpy as np
 
 from det_core import Detections, Registry, batched_nms, concat_detections, nms, pairwise_iou
 
-# =============================================================================
+ 
 # Веса моделей
-# =============================================================================
+ 
 # Веса моделей для ансамбля: общие и/или по классам, из метрик на валидации.
 #
 # Веса относительные: внутри каждого класса они нормируются так, чтобы у лучшей
@@ -60,7 +60,7 @@ class ModelWeights:
         n_cls = {m: len(d) for m, d in self.per_class.items()}
         return f"ModelWeights(global={self.global_weights}, per_class_sizes={n_cls})"
 
-    # --- конструкторы -------------------------------------------------------
+    #   конструкторы                   -
     @classmethod
     def uniform(cls, model_names: list[str]) -> "ModelWeights":
         return cls({m: 1.0 for m in model_names})
@@ -140,9 +140,9 @@ class ModelWeights:
         )
 
 
-# =============================================================================
+ 
 # Кластеризация боксов разных моделей
-# =============================================================================
+ 
 # Группировка боксов разных моделей, которые описывают один и тот же объект.
 #
 # Выделено в отдельный шаг, потому что кластеры нужны не только усредняющим
@@ -212,9 +212,9 @@ def cluster_detections(
     return clusters
 
 
-# =============================================================================
+ 
 # Базовый класс и реестр методов
-# =============================================================================
+ 
 # Базовый класс метода объединения и реестр методов.
 #
 # Новый метод = наследник BaseFusion с @register_fusion("имя").
@@ -254,7 +254,7 @@ class BaseFusion(ABC):
     def __init__(self, max_det: Optional[int] = 300):
         self.max_det = max_det
 
-    # --- основной интерфейс -------------------------------------------------
+    #   основной интерфейс                 -
     @abstractmethod
     def fuse(self, detections: Sequence[Detections]) -> Detections:
         """Объединяет предсказания нескольких моделей для ОДНОГО изображения."""
@@ -275,13 +275,13 @@ class BaseFusion(ABC):
             out.append(self.fuse(image_dets))
         return out
 
-    # --- задел под обучаемые методы -----------------------------------------
+    #   задел под обучаемые методы              --
     def fit(self, per_model: Sequence[Sequence[Detections]],
             ground_truth: Sequence[Detections]) -> "BaseFusion":
         """Обучение на отложенной выборке. Необучаемые методы ничего не делают."""
         return self
 
-    # --- вспомогательное ----------------------------------------------------
+    #   вспомогательное                  -
     def _finalize(self, dets: Detections) -> Detections:
         dets.model_name = f"ensemble:{self.name}"
         return dets.sorted(self.max_det)
@@ -294,9 +294,9 @@ class BaseFusion(ABC):
         return names
 
 
-# =============================================================================
+ 
 # Склейка + NMS
-# =============================================================================
+ 
 # Базовая линия: объединить пулы боксов всех моделей и сделать повторный NMS.
 
 @register_fusion("nms")
@@ -341,9 +341,9 @@ class ConcatNMSFusion(BaseFusion):
         return self._finalize(out)
 
 
-# =============================================================================
+ 
 # Усреднение боксов в кластерах (mean / weighted / WBF)
-# =============================================================================
+ 
 # Объединение через усреднение боксов внутри кластеров.
 #
 # Общая схема (ClusterFusion):
@@ -382,7 +382,7 @@ class ClusterFusion(BaseFusion):
         self.class_agnostic = class_agnostic
         self.penalize_missing = penalize_missing
 
-    # --- точки расширения для наследников -----------------------------------
+    #   точки расширения для наследников            --
     def _model_weight(self, model_name: str, label: int) -> float:
         return 1.0
 
@@ -390,7 +390,7 @@ class ClusterFusion(BaseFusion):
         """Веса боксов кластера при усреднении координат. model_w — вес модели каждого бокса."""
         raise NotImplementedError
 
-    # --- общая логика -------------------------------------------------------
+    #   общая логика                   -
     def fuse(self, detections: Sequence[Detections]) -> Detections:
         names = self._check_unique_names(detections)
         clusters = cluster_detections(

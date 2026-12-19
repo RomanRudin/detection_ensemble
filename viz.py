@@ -73,9 +73,9 @@ def apply_style() -> None:
     })
 
 
-# =============================================================================
+ 
 # Боксы на изображении
-# =============================================================================
+ 
 def show_detections(image_path, panels: Sequence[tuple[str, Detections]],
                     names: Optional[Mapping[int, str]] = None, score_thr: float = 0.3,
                     max_boxes: int = 30, ncols: Optional[int] = None, panel_size: float = 4.5,
@@ -113,9 +113,9 @@ def show_detections(image_path, panels: Sequence[tuple[str, Detections]],
     return fig
 
 
-# =============================================================================
+ 
 # Графики сравнения
-# =============================================================================
+ 
 def plot_metric_bars(table, metric: str = "mAP50-95", model_prefix: str = "[model] ",
                      ax=None, title: Optional[str] = None):
     """Горизонтальные столбцы метрики. Одиночные модели — цветом своей модели,

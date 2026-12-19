@@ -35,9 +35,9 @@ def image_id_of(image: Any, index: int) -> str:
     return Path(image).stem if isinstance(image, (str, Path)) else str(index)
 
 
-# =============================================================================
+ 
 # Базовый класс
-# =============================================================================
+ 
 class BaseDetector(ABC):
     """Обязанности адаптера: по одному Detections на изображение в том же порядке;
     боксы xyxy в пикселях исходника; классы COCO-80; image_id = имя файла без расширения;
@@ -149,9 +149,9 @@ def synthetic_stand_in(cfg: Mapping[str, Any], num_classes: int = 80) -> dict:
                 seed=seed, family=family, family_corr=prof.get("family_corr", 0.0))
 
 
-# =============================================================================
+ 
 # ultralytics
-# =============================================================================
+ 
 @register_detector("ultralytics")
 class UltralyticsDetector(BaseDetector):
     """weights — 'yolov8n.pt', 'yolo11n.pt', 'yolo26n.pt', 'rtdetr-l.pt' (скачиваются автоматически)
@@ -180,9 +180,9 @@ class UltralyticsDetector(BaseDetector):
                 for i, (img, r) in enumerate(zip(images, results))]
 
 
-# =============================================================================
+ 
 # torchvision
-# =============================================================================
+ 
 @register_detector("torchvision")
 class TorchvisionDetector(BaseDetector):
     """arch — имя в torchvision.models.get_model; weights='DEFAULT' — предобученные на COCO.
@@ -233,9 +233,9 @@ def _to_pil(image: Any):
     return Image.open(image).convert("RGB")
 
 
-# =============================================================================
+ 
 # Hugging Face transformers
-# =============================================================================
+ 
 @register_detector("hf")
 class HFTransformersDetector(BaseDetector):
     """Детекторы из Hugging Face transformers (AutoModelForObjectDetection):
@@ -280,9 +280,9 @@ class HFTransformersDetector(BaseDetector):
                 for i, (img, r) in enumerate(zip(images, results))]
 
 
-# =============================================================================
+ 
 # RF-DETR (Roboflow)
-# =============================================================================
+ 
 def _rfdetr_coco_classes() -> dict[int, str]:
     """Словарь классов RF-DETR. В разных версиях пакета он лежит в разных модулях
     и нумеруется по-разному (COCO-91 или 0..79), поэтому классы сопоставляются по названиям."""
@@ -325,9 +325,9 @@ class RFDETRDetector(BaseDetector):
         return out
 
 
-# =============================================================================
+ 
 # Синтетический детектор
-# =============================================================================
+ 
 @register_detector("synthetic")
 class SyntheticDetector(BaseDetector):
     """Генерирует предсказания из разметки с заданными ошибками.

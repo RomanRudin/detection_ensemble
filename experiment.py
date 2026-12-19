@@ -17,9 +17,9 @@ from det_core import Detections
 from detectors import build_detector, predict_cached, synthetic_stand_in
 
 
-# =============================================================================
+ 
 # Данные и модели
-# =============================================================================
+ 
 DATASETS = ("coco128", "coco_val2017", "synthetic")
 
 
@@ -80,9 +80,9 @@ def prediction_stats(predictions: Mapping[str, Sequence[Detections]],
         for m, preds in predictions.items()}).T
 
 
-# =============================================================================
+ 
 # Разбиение
-# =============================================================================
+ 
 @dataclass
 class Split:
     calib_idx: list[int]
@@ -105,9 +105,9 @@ def split_predictions(predictions: Mapping[str, Sequence[Detections]], dataset: 
                  sub(dataset.ground_truth, ci), sub(dataset.ground_truth, ti))
 
 
-# =============================================================================
+ 
 # Объединение
-# =============================================================================
+ 
 def tune_iou_thr(method: str, params: Mapping[str, Any], predictions_calib, gt_calib,
                  grid: Sequence[float], weights=None) -> tuple[float, "pd.DataFrame"]:
     """Перебор iou_thr объединения на calib; возвращает лучший порог по mAP50-95 и кривую."""
@@ -128,9 +128,9 @@ def timed_fuse(fusion, predictions: Mapping[str, Sequence[Detections]]) -> tuple
     return fused, ms
 
 
-# =============================================================================
+ 
 # Сохранение и сводка
-# =============================================================================
+ 
 def _jsonable(x: Any) -> Any:
     if isinstance(x, dict):
         return {str(k): _jsonable(v) for k, v in x.items()}

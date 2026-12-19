@@ -14,9 +14,9 @@ from det_core import Detections
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
 
-# =============================================================================
+ 
 # Датасет
-# =============================================================================
+ 
 @dataclass
 class DetectionDataset:
     """Изображения и разметка к ним. image_id = имя файла без расширения."""
@@ -105,9 +105,9 @@ def load_coco128(split: str = "val", limit: Optional[int] = None) -> DetectionDa
     return load_yolo_dataset(info[split], names=info["names"], limit=limit)
 
 
-# =============================================================================
+ 
 # COCO в исходном формате (JSON-аннотации), в т.ч. val2017
-# =============================================================================
+ 
 COCO_VAL2017_URLS = {
     "images": "http://images.cocodataset.org/zips/val2017.zip",                        # ~0.8 ГБ
     "annotations": "http://images.cocodataset.org/annotations/annotations_trainval2017.zip",  # ~0.25 ГБ
@@ -189,9 +189,9 @@ def download_coco_val2017(root: str | Path) -> tuple[Path, Path]:
     return img_dir, ann_file
 
 
-# =============================================================================
+ 
 # Синтетический датасет (для проверки ноутбуков без нейросетей)
-# =============================================================================
+ 
 def make_synthetic_yolo_dataset(root: str | Path, n_images: int = 40, num_classes: int = 3,
                                 size: tuple[int, int] = (320, 240), seed: int = 0,
                                 max_objects: int = 4, min_rel_size: float = 0.02) -> Path:
@@ -216,9 +216,9 @@ def make_synthetic_yolo_dataset(root: str | Path, n_images: int = 40, num_classe
     return img_dir
 
 
-# =============================================================================
+ 
 # Обмен результатами между ноутбуками
-# =============================================================================
+ 
 def save_predictions(path: str | Path, dataset: DetectionDataset,
                      predictions: dict[str, list[Detections]], meta: Optional[dict] = None) -> Path:
     """Сохраняет датасет, предсказания всех моделей и метаданные (время, конфиги) в один файл."""

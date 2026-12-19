@@ -17,18 +17,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 
-# =============================================================================
+
 # Модели (параметры адаптеров из detectors.py)
-# =============================================================================
+
 MODEL_ZOO: dict[str, dict] = {
-    # --- ultralytics: одностадийные CNN -------------------------------------
+    #   ultralytics: одностадийные CNN
     "yolov8n": dict(type="ultralytics", name="yolov8n", weights="yolov8n.pt",
                     conf_thr=0.001, nms_iou=0.7, imgsz=640),
     "yolo11n": dict(type="ultralytics", name="yolo11n", weights="yolo11n.pt",
                     conf_thr=0.001, nms_iou=0.7, imgsz=640),
     "yolo26n": dict(type="ultralytics", name="yolo26n", weights="yolo26n.pt",   # end-to-end, без NMS
                     conf_thr=0.001, imgsz=640),
-    # --- torchvision ---------------------------------------------------------
+    #   torchvision                    
     "ssd300": dict(type="torchvision", name="ssd300", arch="ssd300_vgg16",
                    conf_thr=0.001, model_kwargs={"detections_per_img": 300}),
     "ssdlite": dict(type="torchvision", name="ssdlite", arch="ssdlite320_mobilenet_v3_large",
@@ -39,7 +39,7 @@ MODEL_ZOO: dict[str, dict] = {
                        conf_thr=0.001, model_kwargs={"box_detections_per_img": 300}),
     "fcos": dict(type="torchvision", name="fcos", arch="fcos_resnet50_fpn",
                  conf_thr=0.001, model_kwargs={"detections_per_img": 300}),
-    # --- трансформеры --------------------------------------------------------
+    #   трансформеры                   --
     "dfine_n": dict(type="hf", name="dfine_n", model_id="ustc-community/dfine-nano-coco",
                     conf_thr=0.001),
     "rfdetr_n": dict(type="rfdetr", name="rfdetr_n", size="nano", conf_thr=0.001),
@@ -48,9 +48,9 @@ MODEL_ZOO: dict[str, dict] = {
 # Пакеты, которые нужны сверх базовых (ultralytics, torch, torchvision)
 EXTRA_PACKAGES = {"hf": "transformers", "rfdetr": "rfdetr"}
 
-# =============================================================================
+
 # Наборы моделей: пары, тройки, ...
-# =============================================================================
+
 MODEL_SETS: dict[str, dict] = {
     "yolov8n+ssd300": dict(
         models=["yolov8n", "ssd300"],
@@ -102,9 +102,9 @@ def set_header(set_name: str) -> str:
     return text
 
 
-# =============================================================================
+
 # Методы ансамблирования (fusion.py)
-# =============================================================================
+
 METHODS: dict[str, dict] = {
     "nms": dict(
         title="NMS по объединённому пулу",
@@ -163,7 +163,7 @@ METHODS: dict[str, dict] = {
     ),
 }
 
-# --- Обучаемые методы (learning.py): обучаются на calib, при проверке устойчивости — на каждом разбиении
+#   Обучаемые методы (learning.py): обучаются на calib, при проверке устойчивости — на каждом разбиении
 WBF_PARAMS = {"iou_thr": 0.55, "use_scores": True, "penalize_missing": True}
 WBF_BASELINE = {"label": "WBF (без обучения)", "method": "weighted", "params": WBF_PARAMS}
 
@@ -213,9 +213,9 @@ METHODS.update({
 IOU_GRID = [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8]
 
 
-# =============================================================================
+
 # Сборка ноутбуков
-# =============================================================================
+
 def notebook(cells: list[tuple[str, str]]) -> dict:
     out = []
     for kind, src in cells:
