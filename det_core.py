@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Hashable, Optional, Sequence
+from typing import Any, Callable, Hashable, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -142,6 +142,62 @@ def coco91_to_coco80(labels: np.ndarray) -> np.ndarray:
 
 def coco80_to_coco91(labels: np.ndarray) -> np.ndarray:
     return COCO91_IDS[np.asarray(labels, dtype=np.int64)]
+
+
+# Названия 80 классов в порядке COCO-80 (как в ultralytics).
+COCO80_NAMES = [
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
+    "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog",
+    "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella",
+    "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite",
+    "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle",
+    "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
+    "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant",
+    "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard", "cell phone",
+    "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors",
+    "teddy bear", "hair drier", "toothbrush",
+]
+# Другие написания тех же классов (VOC-стиль, варианты в конфигах разных библиотек).
+_NAME_ALIASES = {
+    "motorbike": "motorcycle", "aeroplane": "airplane", "sofa": "couch", "tvmonitor": "tv",
+    "tv monitor": "tv", "television": "tv", "pottedplant": "potted plant", "diningtable": "dining table",
+    "mobile phone": "cell phone", "cellphone": "cell phone", "hair dryer": "hair drier",
+    "doughnut": "donut", "sportsball": "sports ball",
+}
+_NAME_TO_80 = {n: i for i, n in enumerate(COCO80_NAMES)}
+
+
+def name_to_coco80(name: str) -> int:
+    """Название класса -> id COCO-80 (-1, если класса нет в COCO-80)."""
+    key = " ".join(str(name).lower().replace("_", " ").replace("-", " ").split())
+    key = _NAME_ALIASES.get(key, key)
+    return _NAME_TO_80.get(key, -1)
+
+
+def make_label_map(id2name: Mapping[int, str]) -> tuple[Callable[[np.ndarray], np.ndarray], list[str]]:
+    """По словарю {id модели: название} строит функцию перевода id в COCO-80.
+
+    Сопоставление по названиям не зависит от нумерации конкретной библиотеки
+    (COCO-91 с пропусками, 0..79, со смещением на фон и т.п.).
+    Возвращает функцию и список названий, которые не удалось сопоставить.
+    """
+    id2name = {int(k): v for k, v in id2name.items()}
+    size = max(id2name, default=-1) + 1
+    table = np.full(max(size, 1), -1, dtype=np.int64)
+    unmapped = []
+    for k, v in id2name.items():
+        table[k] = name_to_coco80(v)
+        if table[k] < 0 and str(v).strip().lower() not in {"n/a", "background", "__background__", ""}:
+            unmapped.append(str(v))
+
+    def mapper(labels: np.ndarray) -> np.ndarray:
+        labels = np.asarray(labels, dtype=np.int64)
+        out = np.full_like(labels, -1)
+        ok = (labels >= 0) & (labels < len(table))
+        out[ok] = table[labels[ok]]
+        return out
+
+    return mapper, unmapped
 
 
 # =============================================================================

@@ -101,11 +101,13 @@ def test_nms_fusion_weights_change_winner(two_models):
 def test_empty_inputs():
     e1, e2 = Detections.empty("a", 0), Detections.empty("b", 0)
     for name in available_fusions():
-        assert len(build_fusion(name).fuse([e1, e2])) == 0
+        f = build_fusion(name)
+        if not f.trainable:   # обучаемые методы проверяются в test_learning.py
+            assert len(f.fuse([e1, e2])) == 0
 
 
 def test_registry_and_batch(two_models):
-    assert {"nms", "mean", "weighted"} <= set(available_fusions())
+    assert {"nms", "mean", "weighted", "tuned", "calibrated", "learned"} <= set(available_fusions())
     f = build_fusion("weighted", iou_thr=0.5)
     res = f.fuse_batch([[two_models[0]] * 3, [two_models[1]] * 3])
     assert len(res) == 3 and res[0].model_name == "ensemble:weighted"

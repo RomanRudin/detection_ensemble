@@ -35,6 +35,11 @@ def color_for(entity: str) -> str:
     return _entity_colors[entity]
 
 
+def reset_colors() -> None:
+    """Сбросить закрепление цветов (например, перед графиком с другими сущностями)."""
+    _entity_colors.clear()
+
+
 def assign_colors(entities: Sequence[str]) -> dict[str, str]:
     return {e: color_for(e) for e in entities}
 
@@ -149,14 +154,16 @@ def plot_grouped_bars(table, columns: Sequence[str], ax=None, title: str = "",
     rows = list(table.index)
     colors = colors or assign_colors([str(r) for r in rows])
     if ax is None:
-        _, ax = plt.subplots(figsize=(1.6 * len(columns) * max(1, len(rows) / 2) + 2, 3.6))
+        width = min(15.0, max(6.0, 0.32 * len(rows) * len(columns) + 2.5))
+        _, ax = plt.subplots(figsize=(width, 3.8))
     x = np.arange(len(columns))
     w = 0.8 / len(rows)
     for i, r in enumerate(rows):
         vals = table.loc[r, list(columns)].astype(float).values
         ax.bar(x + (i - (len(rows) - 1) / 2) * w, vals, width=w, label=str(r),
                color=colors[str(r)], edgecolor="white", linewidth=2)
-    ax.set_xticks(x, columns)
+    long_labels = len(columns) > 3 and max(len(str(c)) for c in columns) > 12
+    ax.set_xticks(x, columns, rotation=20 if long_labels else 0, ha="right" if long_labels else "center")
     ax.grid(axis="x", visible=False)
     ax.set_ylabel(ylabel)
     _legend_top(ax, ncols=min(len(rows), 6))
@@ -261,6 +268,17 @@ def plot_coverage(summary, models: Sequence[str], ax=None, title: str = ""):
     return ax
 
 
+def _spread(values: Sequence[float], min_gap: float) -> list[float]:
+    """Разносит подписи по вертикали, чтобы соседние не перекрывались."""
+    order = np.argsort(values)
+    pos = np.asarray(values, dtype=float)[order].copy()
+    for i in range(1, len(pos)):
+        pos[i] = max(pos[i], pos[i - 1] + min_gap)
+    out = np.empty_like(pos)
+    out[order] = pos
+    return out.tolist()
+
+
 def plot_cost_vs_quality(summary, x: str = "мс/изобр. (модели + fusion)", y: str = "mAP50-95",
                          group: str = "model_set", label: str = "method", ax=None,
                          baselines: Optional[Mapping[str, tuple[float, float]]] = None):
@@ -269,17 +287,78 @@ def plot_cost_vs_quality(summary, x: str = "мс/изобр. (модели + fus
     import matplotlib.pyplot as plt
 
     if ax is None:
-        _, ax = plt.subplots(figsize=(7.5, 4.2))
+        _, ax = plt.subplots(figsize=(9, 4.8))
     for g, d in summary.groupby(group, sort=False):
         c = color_for(str(g))
         ax.scatter(d[x], d[y], s=60, color=c, edgecolor="white", linewidth=2, label=str(g), zorder=3)
         best = d[y].idxmax()
         ax.annotate(str(d.loc[best, label]), (d.loc[best, x], d.loc[best, y]), fontsize=8,
                     color=TEXT, xytext=(6, 4), textcoords="offset points")
-    for name, (bx, by) in (baselines or {}).items():
-        ax.scatter([bx], [by], s=60, marker="D", color=NEUTRAL, edgecolor="white", linewidth=2, zorder=3)
-        ax.annotate(name, (bx, by), fontsize=8, color=TEXT_2, xytext=(6, -10), textcoords="offset points")
+    if baselines:
+        names = list(baselines)
+        bx = np.array([baselines[n][0] for n in names], dtype=float)
+        by = np.array([baselines[n][1] for n in names], dtype=float)
+        ax.scatter(bx, by, s=55, marker="D", color=NEUTRAL, edgecolor="white", linewidth=2,
+                   zorder=3, label="одиночные модели")
+        all_y = np.concatenate([summary[y].astype(float).values, by])
+        gap = 0.045 * (all_y.max() - all_y.min() or 1.0)
+        x_text = bx.max() + 0.06 * (max(summary[x].max(), bx.max()) - min(summary[x].min(), bx.min()) or 1.0)
+        for n, xi, yi, yt in zip(names, bx, by, _spread(by, gap)):
+            ax.annotate(n, (xi, yi), xytext=(x_text, yt), fontsize=8, color=TEXT_2, va="center",
+                        arrowprops=dict(arrowstyle="-", color=NEUTRAL, linewidth=0.8))
     ax.set_xlabel(x), ax.set_ylabel(y)
-    _legend_top(ax, ncols=min(4, summary[group].nunique()))
-    ax.set_title("Качество и стоимость (◆ — одиночные модели, подписан лучший метод набора)", pad=26)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8, title="набор моделей",
+              title_fontsize=8, alignment="left")
+    ax.set_title("Качество и время на изображение (подписан лучший метод набора)")
+    return ax
+
+
+def plot_reliability(before: Mapping[str, "object"], after: Mapping[str, "object"], ax=None,
+                     x: str = "score", y: str = "доля верных", title: str = "Калибровка скоров"):
+    """Кривые калибровки до (пунктир) и после (сплошная) калибровки; цвет — модель."""
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=(7.5, 4.2))
+    ax.plot([0, 1], [0, 1], color=NEUTRAL, linestyle=":", linewidth=1)
+    for name in after:
+        c = color_for(name)
+        if name in before:
+            b = before[name]
+            ax.plot(b[x], b[y], color=c, linestyle="--", linewidth=1.5, marker="o", markersize=5,
+                    markerfacecolor="white")
+        a = after[name]
+        ax.plot(a[x], a[y], color=c, marker="o", markeredgecolor="white", markeredgewidth=2, label=name)
+    handles = [Line2D([], [], color=color_for(n), marker="o", label=n) for n in after]
+    handles += [Line2D([], [], color=TEXT_2, linestyle="--", label="до калибровки"),
+                Line2D([], [], color=TEXT_2, label="после калибровки"),
+                Line2D([], [], color=NEUTRAL, linestyle=":", label="идеальная калибровка")]
+    ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8)
+    ax.set_xlim(0, 1), ax.set_ylim(0, 1)
+    ax.set_xlabel(x), ax.set_ylabel(y)
+    ax.set_title(title)
+    return ax
+
+
+def plot_importance(importance, ax=None, title: str = "Важность групп признаков",
+                    xlabel: str = "падение AP при перемешивании группы"):
+    """Горизонтальные столбцы важности (Series: название -> значение), по убыванию сверху вниз."""
+    import matplotlib.pyplot as plt
+
+    imp = importance.sort_values()
+    if ax is None:
+        _, ax = plt.subplots(figsize=(7.5, 0.45 * len(imp) + 1.2))
+    y = np.arange(len(imp))
+    ax.barh(y, imp.values, height=0.6, color=ENSEMBLE_COLOR, edgecolor="white", linewidth=2)
+    ax.set_yticks(y, imp.index)
+    ax.axvline(0, color=TEXT_2, linewidth=1)
+    ax.grid(axis="y", visible=False)
+    span = max(abs(imp.values).max(), 1e-9)
+    for yi, v in zip(y, imp.values):
+        ax.text(v + span * 0.01 if v >= 0 else v - span * 0.01, yi, f"{v:.4f}", va="center",
+                ha="left" if v >= 0 else "right", fontsize=8, color=TEXT)
+    ax.set_xlim(min(0, imp.min()) - span * 0.15, imp.max() + span * 0.2)
+    ax.set_xlabel(xlabel)
+    ax.set_title(title)
     return ax

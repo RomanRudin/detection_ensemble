@@ -11,7 +11,8 @@ from typing import Any, Mapping, Optional, Sequence
 
 import numpy as np
 
-from data_utils import DetectionDataset, load_coco128, load_yolo_dataset, make_synthetic_yolo_dataset
+from data_utils import (DetectionDataset, download_coco_val2017, load_coco128, load_coco_json,
+                        load_yolo_dataset, make_synthetic_yolo_dataset)
 from det_core import Detections
 from detectors import build_detector, predict_cached, synthetic_stand_in
 
@@ -19,17 +20,34 @@ from detectors import build_detector, predict_cached, synthetic_stand_in
 # =============================================================================
 # Данные и модели
 # =============================================================================
-def get_dataset(use_synthetic: bool, root: str | Path, limit: Optional[int] = None,
-                split: str = "val") -> DetectionDataset:
-    """COCO128 (через ultralytics) или синтетический датасет того же размера (128 изобр., 80 классов)."""
-    if not use_synthetic:
+DATASETS = ("coco128", "coco_val2017", "synthetic")
+
+
+def get_dataset(dataset: str | bool, root: str | Path, limit: Optional[int] = None,
+                split: str = "val", coco_dir: Optional[str | Path] = None) -> DetectionDataset:
+    """Набор данных по имени:
+
+    "coco128"      — 128 изображений через ultralytics (из COCO train2017: модели их видели!);
+    "coco_val2017" — COCO val2017 (5000 изображений, на них модели не обучались); скачивается
+                     в coco_dir (по умолчанию <проект>/datasets/coco), limit берёт первые N;
+    "synthetic"    — синтетический датасет для проверки пайплайна без нейросетей.
+    (Для совместимости True/False означают "synthetic"/"coco128".)
+    """
+    if isinstance(dataset, bool):
+        dataset = "synthetic" if dataset else "coco128"
+    if dataset == "coco128":
         return load_coco128(split, limit=limit)
-    syn_root = Path(root) / "runs" / "synthetic_dataset"
-    img_dir = syn_root / "images" / "val"
-    if not img_dir.exists():
-        make_synthetic_yolo_dataset(syn_root, n_images=128, num_classes=80, size=(640, 480),
-                                    max_objects=8)
-    return load_yolo_dataset(img_dir, names={c: f"class_{c}" for c in range(80)}, limit=limit)
+    if dataset == "coco_val2017":
+        img_dir, ann_file = download_coco_val2017(coco_dir or Path(root) / "datasets" / "coco")
+        return load_coco_json(img_dir, ann_file, limit=limit)
+    if dataset == "synthetic":
+        syn_root = Path(root) / "runs" / "synthetic_dataset"
+        img_dir = syn_root / "images" / "val"
+        if not img_dir.exists():
+            make_synthetic_yolo_dataset(syn_root, n_images=128, num_classes=80, size=(640, 480),
+                                        max_objects=8)
+        return load_yolo_dataset(img_dir, names={c: f"class_{c}" for c in range(80)}, limit=limit)
+    raise ValueError(f"Неизвестный набор данных '{dataset}'; доступны {DATASETS}")
 
 
 def dataset_summary(dataset: DetectionDataset) -> dict:
@@ -131,7 +149,7 @@ def save_case_result(path: str | Path, *, case_id: str, model_set: str, method: 
                      models: Sequence[Mapping], fusion_method: str, fusion_params: Mapping,
                      weights_mode: Optional[str], test_table, seed_summary, ensemble_label: str,
                      ms_per_image: Mapping[str, float], fusion_ms: float, protocol: Mapping,
-                     per_class=None) -> Path:
+                     per_class=None, learned: Optional[Mapping] = None) -> Path:
     """Сохраняет результат одного случая в JSON (его читает compare_all.ipynb)."""
     params = {k: v for k, v in fusion_params.items() if k != "weights"}
     payload = {
@@ -144,6 +162,7 @@ def save_case_result(path: str | Path, *, case_id: str, model_set: str, method: 
         "per_class": per_class.to_dict(orient="index") if per_class is not None else None,
         "ms_per_image": dict(ms_per_image), "fusion_ms_per_image": fusion_ms,
         "protocol": dict(protocol),
+        "learned": dict(learned) if learned else None,   # что выучил обучаемый метод
     }
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -164,11 +183,16 @@ def load_case_results(results_dir: str | Path) -> tuple["pd.DataFrame", list[dic
         singles = {k[len(MODEL_PREFIX):]: v for k, v in r["test"].items() if k.startswith(MODEL_PREFIX)}
         best_name = max(singles, key=lambda k: singles[k]["mAP50-95"])
         seeds = (r.get("seeds") or {}).get(r["ensemble_label"], {})
+        base_label = (r.get("learned") or {}).get("baseline_label")
+        base_map = r["test"][base_label]["mAP50-95"] if base_label in r["test"] else None
+        seeds_ref = seeds.get(f"wins vs {base_label}") if base_label else None
         rows.append({
             "case_id": r["case_id"], "model_set": r["model_set"], "method": r["method"],
             "mAP50-95": ens["mAP50-95"], "mAP50": ens["mAP50"],
             "best model": best_name, "best model mAP50-95": singles[best_name]["mAP50-95"],
             "Δ vs best model": ens["mAP50-95"] - singles[best_name]["mAP50-95"],
+            "Δ vs без обучения": None if base_map is None else ens["mAP50-95"] - base_map,
+            "wins vs без обучения": seeds_ref,
             "seeds mean": seeds.get("mean"), "seeds std": seeds.get("std"),
             "seeds Δ mean": seeds.get("delta_mean"), "wins": seeds.get("wins"),
             "мс/изобр. (модели + fusion)": sum(r["ms_per_image"].values()) + r["fusion_ms_per_image"],

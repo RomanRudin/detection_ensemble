@@ -230,16 +230,26 @@ def register_fusion(name: str) -> Callable[[type], type]:
     return deco
 
 
+def _load_trainable() -> None:
+    """Обучаемые методы ('tuned', 'calibrated', 'learned') живут в learning.py и
+    регистрируются при его импорте; импорт отложенный, чтобы не было циклических зависимостей."""
+    import learning  # noqa: F401
+
+
 def build_fusion(name: str, **kwargs) -> "BaseFusion":
+    if name not in FUSION_REGISTRY:
+        _load_trainable()
     return FUSION_REGISTRY.build(name, **kwargs)
 
 
 def available_fusions() -> list[str]:
+    _load_trainable()
     return FUSION_REGISTRY.names()
 
 
 class BaseFusion(ABC):
     name: str = "base"
+    trainable: bool = False   # True — метод нужно обучить через fit() перед fuse()
 
     def __init__(self, max_det: Optional[int] = 300):
         self.max_det = max_det

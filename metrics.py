@@ -246,10 +246,13 @@ def compute_weights(calib_results: Mapping[str, EvalResult], metric: str = "map"
 
 def run_fusions(specs: Sequence[Mapping], predictions: Mapping[str, Sequence[Detections]],
                 ground_truth: Sequence[Detections], weights: Optional[Mapping[str, ModelWeights]] = None,
-                max_det: int = 100, return_predictions: bool = False):
+                max_det: int = 100, return_predictions: bool = False,
+                train: Optional[tuple] = None):
     """Прогоняет методы объединения и оценивает их.
 
     specs: [{"label": "WBF + w", "method": "weighted", "weights": "global", "params": {...}}, ...]
+    train: (предсказания {модель: [...]}, разметка) части calib — для обучаемых методов,
+           которые перед применением обучаются через fit().
     Возвращает {label: EvalResult} (и {label: fused_predictions}, если return_predictions).
     """
     from fusion import build_fusion
@@ -261,8 +264,12 @@ def run_fusions(specs: Sequence[Mapping], predictions: Mapping[str, Sequence[Det
         params = dict(spec.get("params", {}))
         if spec.get("weights"):
             params["weights"] = (weights or {})[spec["weights"]]
-        fused = build_fusion(spec["method"], **params).fuse_batch(
-            [predictions[m] for m in model_names])
+        fusion = build_fusion(spec["method"], **params)
+        if getattr(fusion, "trainable", False):
+            if train is None:
+                raise ValueError(f"Метод '{label}' обучаемый: передайте train=(предсказания, разметка)")
+            fusion.fit([train[0][m] for m in model_names], train[1])
+        fused = fusion.fuse_batch([predictions[m] for m in model_names])
         results[label] = evaluate_detections(fused, ground_truth, max_det=max_det)
         fused_all[label] = fused
     return (results, fused_all) if return_predictions else results
@@ -271,8 +278,8 @@ def run_fusions(specs: Sequence[Mapping], predictions: Mapping[str, Sequence[Det
 def evaluate_protocol(dataset, predictions: Mapping[str, Sequence[Detections]],
                       specs: Sequence[Mapping], calib_fraction: float = 0.5, seed: int = 0,
                       weights_cfg: Optional[Mapping] = None, max_det: int = 100) -> dict:
-    """Полный честный протокол на одном разбиении:
-    веса по calib -> одиночные модели и все методы на test."""
+    """Полный честный протокол на одном разбиении: веса моделей и обучаемые методы —
+    по calib, одиночные модели и все методы — на test."""
     calib_idx, test_idx = dataset.split_indices(calib_fraction, seed)
     sub = lambda seq, idx: [seq[i] for i in idx]  # noqa: E731
     gt_calib, gt_test = sub(dataset.ground_truth, calib_idx), sub(dataset.ground_truth, test_idx)
@@ -282,16 +289,21 @@ def evaluate_protocol(dataset, predictions: Mapping[str, Sequence[Detections]],
     test_preds = {m: sub(p, test_idx) for m, p in predictions.items()}
     results = {f"{MODEL_PREFIX}{m}": evaluate_detections(p, gt_test, max_det=max_det)
                for m, p in test_preds.items()}
-    results.update(run_fusions(specs, test_preds, gt_test, weights, max_det))
+    calib_preds = {m: sub(p, calib_idx) for m, p in predictions.items()}
+    results.update(run_fusions(specs, test_preds, gt_test, weights, max_det,
+                               train=(calib_preds, gt_calib)))
     return {"results": results, "calib": calib, "weights": weights,
             "calib_idx": calib_idx, "test_idx": test_idx}
 
 
 def compare_over_seeds(dataset, predictions, specs, seeds: Sequence[int] = (0, 1, 2, 3, 4),
                        calib_fraction: float = 0.5, weights_cfg: Optional[Mapping] = None,
-                       metric: str = "mAP50-95") -> "pd.DataFrame":
+                       metric: str = "mAP50-95", reference: Optional[str] = None) -> "pd.DataFrame":
     """Повторяет протокол на разных разбиениях. На маленьком test одна цифра — шум,
-    поэтому смотрим среднее, разброс и как часто метод лучше лучшей одиночной модели."""
+    поэтому смотрим среднее, разброс и как часто метод лучше лучшей одиночной модели.
+
+    reference — метка метода-ориентира (например, та же схема без обучения): дополнительно
+    считаются средний выигрыш над ним и число разбиений, где метод его обогнал."""
     import pandas as pd
 
     rows = []
@@ -299,15 +311,24 @@ def compare_over_seeds(dataset, predictions, specs, seeds: Sequence[int] = (0, 1
         res = evaluate_protocol(dataset, predictions, specs, calib_fraction, s, weights_cfg)
         tab = results_table(res["results"])
         for label, r in tab.iterrows():
-            rows.append({"seed": s, "method": label, metric: r[metric],
-                         "delta": r.get("Δ vs best model", np.nan)})
+            row = {"seed": s, "method": label, metric: r[metric],
+                   "delta": r.get("Δ vs best model", np.nan)}
+            if reference is not None:
+                row["delta_ref"] = r[metric] - tab.loc[reference, metric]
+            rows.append(row)
     long = pd.DataFrame(rows)
     order = list(dict.fromkeys(long["method"]))
-    agg = long.groupby("method").agg(
-        mean=(metric, "mean"), std=(metric, "std"),
-        delta_mean=("delta", "mean"), wins=("delta", lambda d: int((d > 0).sum())),
-    ).reindex(order)
+    named = {"mean": (metric, "mean"), "std": (metric, "std"), "delta_mean": ("delta", "mean"),
+             "wins": ("delta", lambda d: int((d > 0).sum()))}
+    if reference is not None:
+        named.update(delta_ref_mean=("delta_ref", "mean"),
+                     wins_ref=("delta_ref", lambda d: int((d > 0).sum())))
+    agg = long.groupby("method").agg(**named).reindex(order)
     agg["wins"] = agg["wins"].astype(int).astype(str) + f"/{len(seeds)}"
+    if reference is not None:
+        agg["wins_ref"] = agg["wins_ref"].astype(int).astype(str) + f"/{len(seeds)}"
+        agg = agg.rename(columns={"delta_ref_mean": "Δ mean vs " + reference,
+                                  "wins_ref": "wins vs " + reference})
     return agg
 
 

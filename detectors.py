@@ -3,6 +3,8 @@
 Зарегистрированные типы (для build_detector(type=..., ...)):
     "ultralytics" — YOLOv8/v11, RT-DETR (ultralytics);
     "torchvision" — ssd300_vgg16, ssdlite320_mobilenet_v3_large, fasterrcnn_*, retinanet_*, fcos_*;
+    "hf"          — Hugging Face transformers: D-FINE, RT-DETR / RT-DETRv2, DETR, Deformable DETR, ...;
+    "rfdetr"      — RF-DETR (пакет rfdetr от Roboflow);
     "synthetic"   — имитация детектора по разметке (отладка без нейросетей).
 Тяжёлые библиотеки импортируются лениво, в конструкторе адаптера.
 """
@@ -19,7 +21,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence, Union
 import numpy as np
 
 from data_utils import label_path_for, read_yolo_labels
-from det_core import Detections, Registry, coco91_to_coco80
+from det_core import Detections, Registry, coco91_to_coco80, make_label_map
 
 DETECTOR_REGISTRY = Registry("детектор")
 register_detector = DETECTOR_REGISTRY.register
@@ -109,12 +111,25 @@ def predict_cached(detector: BaseDetector, image_paths: Sequence[Path],
     return preds
 
 
-# Профили синтетических заменителей реальных моделей (режим USE_SYNTHETIC):
-# recall по классам случайный из диапазона, small_recall — множитель для маленьких объектов.
+# Профили синтетических заменителей реальных моделей (режим USE_SYNTHETIC).
+# recall по классам — случайный из recall_range; у моделей одного family он общий
+# (плюс recall_shift), и они чаще пропускают одни и те же объекты (family_corr).
 SYNTHETIC_PROFILES: dict[str, dict] = {
-    "yolov8n": dict(recall_range=(0.60, 0.95), small_recall=0.8, jitter=0.04, fp_per_image=8),
-    "ssd300": dict(recall_range=(0.40, 0.95), small_recall=0.3, jitter=0.07, fp_per_image=12),
-    "retinanet": dict(recall_range=(0.55, 0.95), small_recall=0.6, jitter=0.05, fp_per_image=10),
+    "yolov8n":    dict(recall_range=(0.60, 0.95), small_recall=0.80, jitter=0.040, fp_per_image=8,
+                       family="yolo", family_corr=0.7, recall_shift=0.00),
+    "yolo11n":    dict(recall_range=(0.60, 0.95), small_recall=0.80, jitter=0.040, fp_per_image=8,
+                       family="yolo", family_corr=0.7, recall_shift=0.02),
+    "yolo26n":    dict(recall_range=(0.60, 0.95), small_recall=0.85, jitter=0.035, fp_per_image=7,
+                       family="yolo", family_corr=0.7, recall_shift=0.04),
+    "ssd300":     dict(recall_range=(0.40, 0.95), small_recall=0.30, jitter=0.070, fp_per_image=12,
+                       family="ssd", family_corr=0.5, recall_shift=0.00),
+    "ssdlite":    dict(recall_range=(0.40, 0.95), small_recall=0.20, jitter=0.080, fp_per_image=14,
+                       family="ssd", family_corr=0.5, recall_shift=-0.08),
+    "retinanet":  dict(recall_range=(0.55, 0.95), small_recall=0.60, jitter=0.050, fp_per_image=10),
+    "fasterrcnn": dict(recall_range=(0.60, 0.95), small_recall=0.75, jitter=0.030, fp_per_image=10),
+    "fcos":       dict(recall_range=(0.55, 0.92), small_recall=0.60, jitter=0.050, fp_per_image=10),
+    "dfine_n":    dict(recall_range=(0.55, 0.95), small_recall=0.55, jitter=0.040, fp_per_image=6),
+    "rfdetr_n":   dict(recall_range=(0.60, 0.95), small_recall=0.60, jitter=0.040, fp_per_image=6),
 }
 _DEFAULT_PROFILE = dict(recall_range=(0.5, 0.9), small_recall=0.6, jitter=0.06, fp_per_image=10)
 
@@ -124,11 +139,14 @@ def synthetic_stand_in(cfg: Mapping[str, Any], num_classes: int = 80) -> dict:
     name = cfg["name"]
     prof = SYNTHETIC_PROFILES.get(name, _DEFAULT_PROFILE)
     seed = zlib.crc32(name.encode()) % 10_000
-    rng = np.random.default_rng(seed)
-    recall = {c: float(rng.uniform(*prof["recall_range"])) for c in range(num_classes)}
+    family = prof.get("family")
+    rng = np.random.default_rng(zlib.crc32(family.encode()) % 10_000 if family else seed)
+    shift = prof.get("recall_shift", 0.0)
+    recall = {c: float(np.clip(rng.uniform(*prof["recall_range"]) + shift, 0.05, 0.99))
+              for c in range(num_classes)}
     return dict(type="synthetic", name=name, recall=recall, small_recall=prof["small_recall"],
-                jitter=prof["jitter"], fp_per_image=prof["fp_per_image"],
-                num_classes=num_classes, seed=seed)
+                jitter=prof["jitter"], fp_per_image=prof["fp_per_image"], num_classes=num_classes,
+                seed=seed, family=family, family_corr=prof.get("family_corr", 0.0))
 
 
 # =============================================================================
@@ -136,17 +154,20 @@ def synthetic_stand_in(cfg: Mapping[str, Any], num_classes: int = 80) -> dict:
 # =============================================================================
 @register_detector("ultralytics")
 class UltralyticsDetector(BaseDetector):
-    """weights — 'yolov8n.pt' (скачивается автоматически) или путь; nms_iou=0.7 как в `yolo val`.
+    """weights — 'yolov8n.pt', 'yolo11n.pt', 'yolo26n.pt', 'rtdetr-l.pt' (скачиваются автоматически)
+    или путь; nms_iou=0.7 как в `yolo val` (у end-to-end моделей, например YOLO26, NMS не нужен).
     Предобученные на COCO модели ultralytics уже выдают классы COCO-80."""
 
     def __init__(self, name: str = "yolov8n", weights: str = "yolov8n.pt",
                  conf_thr: float = 0.001, nms_iou: float = 0.7, imgsz: int = 640,
                  max_det: int = 300, batch_size: int = 16, device: Optional[str] = None):
         super().__init__(name, conf_thr, batch_size, device)
-        from ultralytics import YOLO
+        from ultralytics import RTDETR, YOLO
 
         self.weights, self.nms_iou, self.imgsz, self.max_det = weights, nms_iou, imgsz, max_det
-        self._model = YOLO(weights)
+        # RT-DETR в ultralytics загружается своим классом; YOLOv8/11/26 и др. — классом YOLO
+        model_cls = RTDETR if "rtdetr" in Path(weights).name.lower() else YOLO
+        self._model = model_cls(weights)
 
     def _predict_batch(self, images: Sequence[Any], start_index: int) -> list[Detections]:
         sources = [x if hasattr(x, "shape") else str(x) for x in images]
@@ -204,6 +225,106 @@ class TorchvisionDetector(BaseDetector):
                 for i, (img, o) in enumerate(zip(images, outputs))]
 
 
+def _to_pil(image: Any):
+    from PIL import Image
+
+    if hasattr(image, "shape"):  # numpy HxWx3 RGB uint8
+        return Image.fromarray(np.ascontiguousarray(image))
+    return Image.open(image).convert("RGB")
+
+
+# =============================================================================
+# Hugging Face transformers
+# =============================================================================
+@register_detector("hf")
+class HFTransformersDetector(BaseDetector):
+    """Детекторы из Hugging Face transformers (AutoModelForObjectDetection):
+    D-FINE ('ustc-community/dfine-nano-coco', ...-small-/-medium-/-large-/-xlarge-coco),
+    RT-DETRv2 ('PekingU/rtdetr_v2_r18vd'), DETR ('facebook/detr-resnet-50'),
+    Deformable DETR ('SenseTime/deformable-detr'), Conditional DETR, YOLOS и др.
+
+    Классы сопоставляются с COCO-80 по названиям из model.config.id2label,
+    поэтому нумерация конкретной модели (COCO-91, 0..79) не важна.
+    DETR-подобные модели не используют NMS: на выходе top-K запросов (обычно 100–300).
+    """
+
+    def __init__(self, name: str = "dfine_n", model_id: str = "ustc-community/dfine-nano-coco",
+                 revision: Optional[str] = None, conf_thr: float = 0.001, batch_size: int = 8,
+                 device: Optional[str] = None):
+        import torch
+        from transformers import AutoImageProcessor, AutoModelForObjectDetection
+
+        device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        super().__init__(name, conf_thr, batch_size, device)
+        self.model_id, self.revision = model_id, revision
+        self._torch = torch
+        self._processor = AutoImageProcessor.from_pretrained(model_id, revision=revision)
+        self._model = AutoModelForObjectDetection.from_pretrained(model_id, revision=revision)
+        self._model.eval().to(device)
+        self._label_map, unmapped = make_label_map(self._model.config.id2label)
+        if unmapped:
+            print(f"[{name}] классы вне COCO-80 будут отброшены: {unmapped[:10]}")
+
+    def _predict_batch(self, images: Sequence[Any], start_index: int) -> list[Detections]:
+        torch = self._torch
+        pil = [_to_pil(im) for im in images]
+        inputs = self._processor(images=pil, return_tensors="pt").to(self.device)
+        with torch.inference_mode():
+            outputs = self._model(**inputs)
+        sizes = torch.tensor([im.size[::-1] for im in pil], device=self.device)  # (H, W)
+        results = self._processor.post_process_object_detection(
+            outputs, target_sizes=sizes, threshold=self.conf_thr)
+        return [self._to_detections(r["boxes"].cpu().numpy(), r["scores"].cpu().numpy(),
+                                    r["labels"].cpu().numpy(), self.name,
+                                    image_id_of(img, start_index + i), self._label_map)
+                for i, (img, r) in enumerate(zip(images, results))]
+
+
+# =============================================================================
+# RF-DETR (Roboflow)
+# =============================================================================
+def _rfdetr_coco_classes() -> dict[int, str]:
+    """Словарь классов RF-DETR. В разных версиях пакета он лежит в разных модулях
+    и нумеруется по-разному (COCO-91 или 0..79), поэтому классы сопоставляются по названиям."""
+    for mod in ("rfdetr.assets.coco_classes", "rfdetr.util.coco_classes"):
+        try:
+            classes = __import__(mod, fromlist=["COCO_CLASSES"]).COCO_CLASSES
+        except (ImportError, AttributeError):
+            continue
+        return dict(enumerate(classes)) if isinstance(classes, (list, tuple)) else dict(classes)
+    raise ImportError("Не найден COCO_CLASSES в пакете rfdetr")
+
+
+@register_detector("rfdetr")
+class RFDETRDetector(BaseDetector):
+    """RF-DETR (DINOv2-бэкбон, без NMS). size: 'nano' | 'small' | 'medium' | 'large'.
+    Установка: pip install rfdetr. Модели Nano–Large — Apache 2.0."""
+
+    _CLASSES = {"nano": "RFDETRNano", "small": "RFDETRSmall", "medium": "RFDETRMedium",
+                "large": "RFDETRLarge", "base": "RFDETRBase"}
+
+    def __init__(self, name: str = "rfdetr_n", size: str = "nano", conf_thr: float = 0.001,
+                 batch_size: int = 8, device: Optional[str] = None):
+        import rfdetr
+
+        super().__init__(name, conf_thr, batch_size, device)
+        if size not in self._CLASSES:
+            raise ValueError(f"size должен быть одним из {list(self._CLASSES)}")
+        self.size = size
+        self._model = getattr(rfdetr, self._CLASSES[size])()
+        self._label_map, unmapped = make_label_map(_rfdetr_coco_classes())
+        if unmapped:
+            print(f"[{name}] классы вне COCO-80 будут отброшены: {unmapped[:10]}")
+
+    def _predict_batch(self, images: Sequence[Any], start_index: int) -> list[Detections]:
+        out = []
+        for i, img in enumerate(images):
+            det = self._model.predict(_to_pil(img), threshold=self.conf_thr)  # supervision.Detections
+            out.append(self._to_detections(det.xyxy, det.confidence, det.class_id, self.name,
+                                           image_id_of(img, start_index + i), self._label_map))
+        return out
+
+
 # =============================================================================
 # Синтетический детектор
 # =============================================================================
@@ -214,17 +335,21 @@ class SyntheticDetector(BaseDetector):
     recall        — вероятность найти объект: число или {class_id: p};
     small_recall  — множитель recall для маленьких объектов (< 32² px), имитирует слабость SSD;
     jitter        — шум координат в долях размера бокса;
-    fp_per_image  — среднее число ложных срабатываний на изображение.
+    fp_per_image  — среднее число ложных срабатываний на изображение;
+    family, family_corr — модели одного «семейства» с family_corr > 0 пропускают одни и те же
+                    объекты с вероятностью family_corr (имитация похожих ошибок, например у YOLO).
     """
 
     def __init__(self, name: str = "synthetic", recall: Union[float, Mapping[int, float]] = 0.8,
                  small_recall: float = 1.0, jitter: float = 0.05, fp_per_image: float = 3.0,
-                 num_classes: int = 80, seed: int = 0, conf_thr: float = 0.0,
+                 num_classes: int = 80, seed: int = 0, family: Optional[str] = None,
+                 family_corr: float = 0.0, conf_thr: float = 0.0,
                  batch_size: int = 64, device: Optional[str] = None):
         super().__init__(name, conf_thr, batch_size, device)
         self.recall = dict(recall) if isinstance(recall, Mapping) else float(recall)
         self.small_recall, self.jitter = small_recall, jitter
         self.fp_per_image, self.num_classes, self.seed = fp_per_image, num_classes, seed
+        self.family, self.family_corr = family, float(family_corr)
 
     def _recall(self, c: int) -> float:
         return self.recall.get(int(c), 0.8) if isinstance(self.recall, dict) else self.recall
@@ -238,12 +363,16 @@ class SyntheticDetector(BaseDetector):
             with Image.open(path) as im:
                 W, H = im.size
             gt = read_yolo_labels(label_path_for(path), W, H, image_id)
-            rng = np.random.default_rng([self.seed, zlib.crc32(image_id.encode())])
+            img_key = zlib.crc32(image_id.encode())
+            rng = np.random.default_rng([self.seed, img_key])
+            fam_rng = np.random.default_rng([zlib.crc32(str(self.family).encode()), img_key])
             boxes, scores, labels = [], [], []
             for b, c in zip(gt.boxes, gt.labels):
                 w, h = b[2] - b[0], b[3] - b[1]
                 p = self._recall(c) * (self.small_recall if w * h < 32 ** 2 else 1.0)
-                if rng.random() > p:
+                u_own, u_fam, mix = rng.random(), fam_rng.random(), rng.random()
+                u = u_fam if (self.family and mix < self.family_corr) else u_own
+                if u > p:
                     continue
                 boxes.append(b + rng.normal(0, self.jitter, 4) * np.array([w, h, w, h]))
                 scores.append(rng.uniform(0.35, 1.0))

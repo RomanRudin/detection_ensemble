@@ -1,2 +1,6 @@
 __pycache__
-tests/
+.ipynb_checkpoints
+.venv
+tests
+*.pt
+runs

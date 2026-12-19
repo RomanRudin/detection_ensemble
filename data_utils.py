@@ -106,6 +106,90 @@ def load_coco128(split: str = "val", limit: Optional[int] = None) -> DetectionDa
 
 
 # =============================================================================
+# COCO в исходном формате (JSON-аннотации), в т.ч. val2017
+# =============================================================================
+COCO_VAL2017_URLS = {
+    "images": "http://images.cocodataset.org/zips/val2017.zip",                        # ~0.8 ГБ
+    "annotations": "http://images.cocodataset.org/annotations/annotations_trainval2017.zip",  # ~0.25 ГБ
+}
+
+
+def load_coco_json(images_dir: str | Path, ann_file: str | Path, limit: Optional[int] = None,
+                   seed: Optional[int] = None) -> DetectionDataset:
+    """Датасет из COCO JSON (instances_*.json). Классы COCO-91 переводятся в COCO-80.
+
+    limit — взять только часть изображений: первые по имени файла или, если задан seed,
+    случайную выборку. Объекты с iscrowd=1 отбрасываются (в COCOeval это зоны игнорирования;
+    наш упрощённый подсчёт mAP их не поддерживает, поэтому mAP может быть чуть ниже официального).
+    Изображения без объектов остаются: на них проверяются ложные срабатывания.
+    """
+    import json
+
+    from det_core import COCO80_NAMES, coco91_to_coco80
+
+    data = json.loads(Path(ann_file).read_text(encoding="utf-8"))
+    images = sorted(data["images"], key=lambda im: im["file_name"])
+    if limit is not None and limit < len(images):
+        if seed is None:
+            images = images[:limit]
+        else:
+            idx = np.random.default_rng(seed).choice(len(images), limit, replace=False)
+            images = [images[i] for i in sorted(idx)]
+    anns: dict[int, list] = {}
+    for a in data["annotations"]:
+        if not a.get("iscrowd", 0):
+            anns.setdefault(a["image_id"], []).append(a)
+    paths, gts = [], []
+    for im in images:
+        rows = anns.get(im["id"], [])
+        stem = Path(im["file_name"]).stem
+        if rows:
+            xywh = np.array([a["bbox"] for a in rows], dtype=np.float64).reshape(-1, 4)
+            boxes = np.concatenate([xywh[:, :2], xywh[:, :2] + xywh[:, 2:]], axis=1)
+            labels = coco91_to_coco80(np.array([a["category_id"] for a in rows]))
+            keep = labels >= 0
+            gt = Detections(boxes[keep], np.ones(keep.sum()), labels[keep], "gt", stem)
+        else:
+            gt = Detections.empty("gt", stem)
+        paths.append(Path(images_dir) / im["file_name"])
+        gts.append(gt)
+    return DetectionDataset(paths, gts, dict(enumerate(COCO80_NAMES)))
+
+
+def download_coco_val2017(root: str | Path) -> tuple[Path, Path]:
+    """Скачивает COCO val2017 (5000 изображений, ~1 ГБ) в root, если его там ещё нет.
+    Возвращает (папка изображений, файл instances_val2017.json)."""
+    import urllib.request
+    import zipfile
+
+    root = Path(root)
+    img_dir, ann_file = root / "val2017", root / "annotations" / "instances_val2017.json"
+    root.mkdir(parents=True, exist_ok=True)
+
+    def fetch(url: str) -> Path:
+        dst = root / Path(url).name
+        if not dst.exists():
+            print(f"Скачивание {url} ...")
+
+            def hook(blocks, block_size, total):
+                if total > 0:
+                    print(f"\r  {min(blocks * block_size / total, 1):.0%}", end="", flush=True)
+
+            urllib.request.urlretrieve(url, dst.with_suffix(".part"), reporthook=hook)
+            dst.with_suffix(".part").rename(dst)
+            print()
+        return dst
+
+    if not ann_file.exists():
+        with zipfile.ZipFile(fetch(COCO_VAL2017_URLS["annotations"])) as z:
+            z.extract("annotations/instances_val2017.json", root)
+    if not img_dir.exists() or len(list(img_dir.glob("*.jpg"))) < 5000:
+        with zipfile.ZipFile(fetch(COCO_VAL2017_URLS["images"])) as z:
+            z.extractall(root)
+    return img_dir, ann_file
+
+
+# =============================================================================
 # Синтетический датасет (для проверки ноутбуков без нейросетей)
 # =============================================================================
 def make_synthetic_yolo_dataset(root: str | Path, n_images: int = 40, num_classes: int = 3,
