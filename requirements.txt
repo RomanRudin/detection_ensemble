@@ -2,12 +2,9 @@ numpy>=1.24
 pandas>=2.0
 matplotlib>=3.7
 pillow>=9
-scikit-learn>=1.3   # обучаемые методы (learning.py)
-ultralytics          # для YOLO26 нужна свежая версия: pip install -U ultralytics
+scikit-learn>=1.3
+ultralytics 
 torch>=2.0
 torchvision>=0.16
 jupyterlab
 pytest>=7
-# для наборов с трансформерами:
-# transformers>=4.52   # D-FINE
-# rfdetr                # RF-DETR
